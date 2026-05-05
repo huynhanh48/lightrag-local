@@ -1,0 +1,21 @@
+# --- Core API ---
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.7.0
+python-multipart>=0.0.9
+httpx>=0.27.0
+python-dotenv>=1.0.1
+
+# --- RAG engine (do NOT roll our own) ---
+lightrag-hku>=1.2.0
+
+# --- PDF + OCR (MVP) ---
+PyMuPDF>=1.24.0
+Pillow>=10.0.0
+numpy>=1.26.0
+paddleocr>=2.7.0
+paddlepaddle>=2.6.0   # CPU build; switch to paddlepaddle-gpu if OCR_USE_GPU=true
+
+# --- OCR fallbacks ---
+pytesseract>=0.3.10   # requires `tesseract` system binary (brew install tesseract tesseract-lang)
+easyocr>=1.7.1        # heavy; pulls torch — keep optional in lean deployments
