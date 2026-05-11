@@ -3,6 +3,7 @@
 Workspace names are used to compose filesystem paths, so we must reject
 anything that could escape the configured storage root.
 """
+
 from __future__ import annotations
 
 import os
@@ -14,9 +15,7 @@ _WORKSPACE_NAME_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 
 def validate_workspace_name(name: str) -> str:
     if not isinstance(name, str) or not _WORKSPACE_NAME_RE.match(name):
-        raise ValueError(
-            "Invalid workspace name. Use 1-64 chars of [a-z0-9_] only."
-        )
+        raise ValueError("Invalid workspace name. Use 1-64 chars of [a-z0-9_] only.")
     return name
 
 

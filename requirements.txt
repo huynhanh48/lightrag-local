@@ -2,12 +2,24 @@
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
+pydantic-settings>=2.4.0
 python-multipart>=0.0.9
 httpx>=0.27.0
 python-dotenv>=1.0.1
 
 # --- RAG engine (do NOT roll our own) ---
 lightrag-hku>=1.2.0
+
+# --- Postgres + pgvector backend ---
+# asyncpg is the driver LightRAG's PG storage uses; pgvector adapter is bundled
+# inside lightrag's PGVectorStorage but pgvector pkg is required by asyncpg
+# encoders for vector(...) columns.
+asyncpg>=0.29.0
+pgvector>=0.2.5
+
+# --- ORM + migrations (used by app/models/, app/repositories/) ---
+SQLAlchemy[asyncio]>=2.0
+alembic>=1.13
 
 # --- PDF + OCR (MVP) ---
 PyMuPDF>=1.24.0
@@ -19,3 +31,10 @@ paddlepaddle>=2.6.0   # CPU build; switch to paddlepaddle-gpu if OCR_USE_GPU=tru
 # --- OCR fallbacks ---
 pytesseract>=0.3.10   # requires `tesseract` system binary (brew install tesseract tesseract-lang)
 easyocr>=1.7.1        # heavy; pulls torch — keep optional in lean deployments
+
+# --- DOCX ---
+python-docx>=1.1.2
+
+# --- Object storage ---
+# MinIO Python client; works against any S3-compatible endpoint.
+minio>=7.2.0

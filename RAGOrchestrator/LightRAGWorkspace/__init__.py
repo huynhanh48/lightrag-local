@@ -1,6 +1,7 @@
 """Composite Pattern — LightRAGParent manages many isolated LightRAGWorkspace
 children. Each workspace exposes the same RAGComponent interface.
 """
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -11,12 +12,19 @@ from RAGOrchestrator.Adapters.lightrag_adapter import LightRAGAdapter
 
 class RAGComponent(ABC):
     @abstractmethod
-    async def update_document(self, content: str) -> Any:
-        ...
+    async def update_document(
+        self, content: str, *, file_path: str | None = None
+    ) -> Any: ...
 
     @abstractmethod
-    async def search(self, query: str, mode: str = "hybrid") -> Any:
-        ...
+    async def search(
+        self,
+        query: str,
+        mode: str = "hybrid",
+        *,
+        llm_provider_override: Any = None,
+        llm_model_override: str | None = None,
+    ) -> Any: ...
 
 
 class LightRAGWorkspace(RAGComponent):
@@ -26,11 +34,25 @@ class LightRAGWorkspace(RAGComponent):
         self.name = name
         self._rag = rag_client
 
-    async def update_document(self, content: str) -> Any:
-        return await self._rag.insert(content)
+    async def update_document(
+        self, content: str, *, file_path: str | None = None
+    ) -> Any:
+        return await self._rag.insert(content, file_path=file_path)
 
-    async def search(self, query: str, mode: str = "hybrid") -> Any:
-        return await self._rag.query(query, mode=mode)
+    async def search(
+        self,
+        query: str,
+        mode: str = "hybrid",
+        *,
+        llm_provider_override: Any = None,
+        llm_model_override: str | None = None,
+    ) -> Any:
+        return await self._rag.query(
+            query,
+            mode=mode,
+            llm_provider_override=llm_provider_override,
+            llm_model_override=llm_model_override,
+        )
 
 
 class LightRAGParent:
@@ -52,6 +74,9 @@ class LightRAGParent:
 
     def list_workspaces(self) -> list[str]:
         return sorted(self._workspaces.keys())
+
+    def remove_workspace(self, name: str) -> None:
+        self._workspaces.pop(name, None)
 
 
 __all__ = ["RAGComponent", "LightRAGWorkspace", "LightRAGParent"]

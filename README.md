@@ -36,6 +36,29 @@ cp .env.example .env
 # edit .env to set ADMIN_API_KEYS / CLIENT_API_KEYS, etc.
 ```
 
+### Infrastructure (Postgres + MinIO)
+
+`docker compose up -d` brings up:
+
+| Service       | Port           | Purpose                                  |
+| ------------- | -------------- | ---------------------------------------- |
+| `postgres`    | `5434`         | PG16 + pgvector + Apache AGE (graph)     |
+| `minio`       | `9000`         | S3-compatible object storage (API)       |
+| `minio`       | `9001`         | MinIO web console                        |
+| `minio-init`  | one-shot       | Creates the bucket on first start        |
+
+Uploaded source files (PDF / image / DOCX / text) are streamed into the
+MinIO bucket configured by `MINIO_BUCKET` (default `lightrag-documents`).
+The `documents` table stores `filename` (original name) and `object_key`
+(pointer into the bucket) — the file itself never lives in the repo.
+
+After bringing the stack up:
+
+```bash
+docker compose up -d
+alembic upgrade head   # creates the documents.object_key column
+```
+
 ## Run
 
 ```bash
@@ -52,11 +75,16 @@ Health check: `GET /healthz`.
 | POST   | `/v1/chat`                                          | client | General LLM chat (no RAG) |
 | POST   | `/v1/embeddings`                                    | client | Ollama embeddings |
 | POST   | `/v1/workspaces/{name}/search`                      | client | Text query against ONE workspace |
-| POST   | `/v1/workspaces/{name}/search-file`                 | client | PDF/image query (multipart) |
+| POST   | `/v1/workspaces/{name}/search-file`                 | client | PDF/image/DOCX query (multipart) |
 | POST   | `/admin/workspaces`                                 | admin  | Create workspace |
 | GET    | `/admin/workspaces`                                 | admin  | List workspaces |
-| POST   | `/admin/workspaces/{name}/documents`                | admin  | Index PDF/image/text file |
+| POST   | `/admin/workspaces/{name}/documents`                | admin  | Index PDF/image/DOCX/text file |
 | POST   | `/admin/workspaces/{name}/documents/text`           | admin  | Index raw text |
+
+Supported input types per file: `text` (`.txt`/`.md`), `pdf`, `image`
+(`.png`/`.jpg`/`.jpeg`/`.webp`/`.bmp`/`.tiff`), `docx`. Files are validated by
+magic bytes (not just extension), capped per type via `MAX_*_MB`, and PDFs are
+capped at `MAX_PDF_PAGES` pages.
 
 Auth is via the `x-api-key` header. Workspace names must match `^[a-z0-9_]{1,64}$`
 (see `app/utils/path_guard.py`).
@@ -71,4 +99,40 @@ Auth is via the `x-api-key` header. Workspace names must match `^[a-z0-9_]{1,64}
   lazily so missing libraries don't break boot.
 - **Search ≠ Update**: search files are never auto-indexed (AGENTS.MD §5.1).
   Indexing requires admin auth.
+- **Hybrid PDF extraction**: per page we combine PyMuPDF native text with
+  PaddleOCR over each *embedded* image. Whole-page render fallback only fires
+  when a page has neither. See `RAGOrchestrator/InputProcessor/PDFStrategy.py`.
+- **Vietnamese normalizer**: NFC + dehyphenation + repeated-header/footer
+  dedup runs after every Strategy and before LightRAG sees the text. See
+  `app/utils/text_cleaner.py`.
+- **DOCX**: paragraphs + tables in document order; embedded images OCR'd via
+  the shared `OCRAdapter`. See `RAGOrchestrator/InputProcessor/DocxStrategy.py`.
+- **Image preprocessing** (Pillow only): EXIF orientation fix, grayscale,
+  autocontrast — runs before OCR. See `app/utils/image_preprocess.py`.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest -v
+```
+
+## Tuning notes
+
+- **OCR first request is slow** (1–2 minutes) because EasyOCR downloads
+  ~150 MB of detection + recognition models on first use. Set
+  `OCR_PRELOAD=true` (default) to do this at boot instead. Models cache
+  under `~/.EasyOCR/`.
+- **PaddleOCR 3.x** changed its API (`use_gpu` removed, `.ocr()` →
+  `.predict()`). The adapter targets 3.x; downgrading to 2.x will need a
+  small revert in `RAGOrchestrator/Adapters/ocr_adapter.py`.
+- **Tesseract** needs the system binary (`brew install tesseract
+  tesseract-lang` on macOS). Without it, the chain falls through to
+  EasyOCR, which still works but is slower.
+- **`LLM output format error; found N/4 fields`** warnings come from
+  LightRAG's entity extractor when a small LLM (≤7B) returns malformed
+  rows. Mitigations already wired in: `RAG_CHUNK_TOKEN_SIZE=800` (smaller
+  chunks), `RAG_ENTITY_GLEANING=2` (one extra pass), `RAG_LANGUAGE=Vietnamese`.
+  If they persist, switch `DEFAULT_LLM_MODEL` to `qwen2.5:14b` or
+  `gemma2:9b` for noticeably better instruction following.
 # lightrag-local

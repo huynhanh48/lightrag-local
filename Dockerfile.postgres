@@ -1,0 +1,64 @@
+# PostgreSQL with pgvector + Apache AGE
+# - pgvector: vector similarity search (LightRAG embeddings, KV, doc-status)
+# - Apache AGE: openCypher graph queries (LightRAG knowledge graph)
+#
+# Build:
+#   docker build -f Dockerfile.postgres -t lightrag-pg:16 .
+# Run (standalone):
+#   docker run -d --name lightrag-pg \
+#     -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+#     -e POSTGRES_DB=rag_db -p 5434:5432 \
+#     -v lightrag_pgdata:/var/lib/postgresql/data \
+#     lightrag-pg:16
+
+ARG PG_MAJOR=16
+ARG PGVECTOR_TAG=v0.8.0
+ARG AGE_TAG=PG16/v1.5.0-rc0
+
+FROM postgres:${PG_MAJOR}-bookworm AS builder
+
+ARG PG_MAJOR
+ARG PGVECTOR_TAG
+ARG AGE_TAG
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        git \
+        flex \
+        bison \
+        postgresql-server-dev-${PG_MAJOR} \
+    && rm -rf /var/lib/apt/lists/*
+
+# pgvector
+RUN git clone --depth 1 --branch ${PGVECTOR_TAG} https://github.com/pgvector/pgvector.git /tmp/pgvector \
+    && cd /tmp/pgvector \
+    && make OPTFLAGS="" \
+    && make install \
+    && rm -rf /tmp/pgvector
+
+# Apache AGE
+RUN git clone --depth 1 --branch ${AGE_TAG} https://github.com/apache/age.git /tmp/age \
+    && cd /tmp/age \
+    && make PG_CONFIG=/usr/lib/postgresql/${PG_MAJOR}/bin/pg_config \
+    && make PG_CONFIG=/usr/lib/postgresql/${PG_MAJOR}/bin/pg_config install \
+    && rm -rf /tmp/age
+
+
+FROM postgres:${PG_MAJOR}-bookworm
+
+ARG PG_MAJOR
+
+# Pull built extensions from the builder stage.
+COPY --from=builder /usr/lib/postgresql/${PG_MAJOR}/lib/vector.so \
+                    /usr/lib/postgresql/${PG_MAJOR}/lib/age.so \
+                    /usr/lib/postgresql/${PG_MAJOR}/lib/
+COPY --from=builder /usr/share/postgresql/${PG_MAJOR}/extension/vector* \
+                    /usr/share/postgresql/${PG_MAJOR}/extension/age* \
+                    /usr/share/postgresql/${PG_MAJOR}/extension/
+
+# AGE requires its library to be preloaded.
+RUN echo "shared_preload_libraries = 'age'" >> /usr/share/postgresql/postgresql.conf.sample
+
+# Init script runs once on a fresh data directory.
+COPY docker/postgres-init/ /docker-entrypoint-initdb.d/

@@ -9,3 +9,7 @@ storage/
 .vscode/
 *.egg-info/
 
+.claude/settings.local.json
+.env.*
+!.env.example
+.lobehub-market/

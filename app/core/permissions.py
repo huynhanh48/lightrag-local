@@ -1,20 +1,23 @@
-"""Per-client permission model (AGENTS.MD §9).
+"""Per-caller permission model.
 
-MVP: in-memory map keyed by API key. For production you'd back this with a
-database (the AGENTS.MD §7 `models/client.py` slot). The shape here matches
-that future model so the router code won't change.
+`ClientPermissions` is the value resolved from `x-api-key` and is what services
+use to gate features. Two construction paths:
+
+* `master_permissions()` — env-based super-admin secret (`MASTER_API_KEY`).
+* `permissions_from_orm(record)` — DB-issued key row.
 """
+
 from __future__ import annotations
 
-import os
+import uuid
 from dataclasses import dataclass, field
 
-from app.core.config import Settings
+from app.models.api_key import ApiKey
 
 
 @dataclass(frozen=True)
 class ClientPermissions:
-    api_key: str
+    api_key_id: uuid.UUID | None
     is_admin: bool
     can_query: bool = True
     can_upload: bool = False
@@ -22,54 +25,79 @@ class ClientPermissions:
     can_use_text: bool = True
     can_use_pdf: bool = True
     can_use_image: bool = False
+    can_use_docx: bool = True
     can_use_ocr: bool = False
     allowed_workspaces: frozenset[str] = field(default_factory=frozenset)
     allowed_models: frozenset[str] = field(default_factory=frozenset)
+    # Per-key default (kind, model). When set, /v1/chat & /v1/embeddings
+    # fall back to these if the request omits them, and workspaces created
+    # by this caller inherit them as bound (kind, model).
+    default_llm_kind: str | None = None
+    default_llm_model: str | None = None
+    default_embedding_kind: str | None = None
+    default_embedding_model: str | None = None
 
 
-class PermissionRegistry:
-    """Resolve API key -> ClientPermissions. Admin keys get full power."""
-
-    def __init__(self, settings: Settings) -> None:
-        admins: dict[str, ClientPermissions] = {
-            key: ClientPermissions(
-                api_key=key,
-                is_admin=True,
-                can_upload=True,
-                can_index=True,
-                can_use_image=True,
-                can_use_ocr=True,
-                allowed_workspaces=frozenset({"*"}),
-                allowed_models=frozenset({"*"}),
-            )
-            for key in settings.admin_api_keys
-        }
-        # MVP: client keys get read-only, all-workspace access. Refine via DB later.
-        clients: dict[str, ClientPermissions] = {
-            key: ClientPermissions(
-                api_key=key,
-                is_admin=False,
-                can_query=True,
-                can_use_text=True,
-                can_use_pdf=True,
-                can_use_image=_env_bool("CLIENT_DEFAULT_IMAGE", False),
-                can_use_ocr=_env_bool("CLIENT_DEFAULT_OCR", False),
-                allowed_workspaces=frozenset({"*"}),
-                allowed_models=frozenset({"*"}),
-            )
-            for key in settings.client_api_keys
-        }
-        self._by_key: dict[str, ClientPermissions] = {**admins, **clients}
-
-    def get(self, api_key: str) -> ClientPermissions | None:
-        return self._by_key.get(api_key)
+def master_permissions() -> ClientPermissions:
+    """Resolve the env-based master key into a fully-privileged caller."""
+    return ClientPermissions(
+        api_key_id=None,
+        is_admin=True,
+        can_query=True,
+        can_upload=True,
+        can_index=True,
+        can_use_text=True,
+        can_use_pdf=True,
+        can_use_image=True,
+        can_use_docx=True,
+        can_use_ocr=True,
+        allowed_workspaces=frozenset({"*"}),
+        allowed_models=frozenset({"*"}),
+        default_llm_kind=None,
+        default_llm_model=None,
+        default_embedding_kind=None,
+        default_embedding_model=None,
+    )
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
+def permissions_from_orm(record: ApiKey) -> ClientPermissions:
+    if record.role == "admin":
+        return ClientPermissions(
+            api_key_id=record.id,
+            is_admin=True,
+            can_query=True,
+            can_upload=True,
+            can_index=True,
+            can_use_text=True,
+            can_use_pdf=True,
+            can_use_image=True,
+            can_use_docx=True,
+            can_use_ocr=True,
+            allowed_workspaces=frozenset(record.allowed_workspaces or []),
+            allowed_models=frozenset(record.allowed_models or []),
+            default_llm_kind=record.default_llm_kind,
+            default_llm_model=record.default_llm_model,
+            default_embedding_kind=record.default_embedding_kind,
+            default_embedding_model=record.default_embedding_model,
+        )
+    return ClientPermissions(
+        api_key_id=record.id,
+        is_admin=False,
+        can_query=record.can_query,
+        can_upload=record.can_upload,
+        can_index=record.can_index,
+        can_use_text=record.can_use_text,
+        can_use_pdf=record.can_use_pdf,
+        can_use_image=record.can_use_image,
+        can_use_docx=record.can_use_docx,
+        can_use_ocr=record.can_use_ocr,
+        allowed_workspaces=frozenset(record.allowed_workspaces or []),
+        allowed_models=frozenset(record.allowed_models or []),
+        default_llm_kind=record.default_llm_kind,
+        default_llm_model=record.default_llm_model,
+        default_embedding_kind=record.default_embedding_kind,
+        default_embedding_model=record.default_embedding_model,
+    )
 
 
 def workspace_allowed(perms: ClientPermissions, workspace: str) -> bool:
